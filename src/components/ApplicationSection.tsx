@@ -1,27 +1,73 @@
 import React, { useState } from 'react';
-import { AlertCircle, CheckCircle2 } from 'lucide-react';
+import {
+  AlertCircle,
+  Check,
+  CheckCircle2,
+  Copy,
+  Loader2,
+  Mail,
+} from 'lucide-react';
 import { DualLayerHeadline } from './DualLayerHeadline';
+
+const RECIPIENT_EMAIL = 'rohitscales01@gmail.com';
 
 interface FormState {
   nameAndBrand: string;
   websiteOrSocial: string;
   workEmail: string;
   bottleneck: string;
+  companyFax: string;
 }
 
 type FormErrors = Partial<Record<keyof FormState, string>>;
+
+interface SubmissionResult {
+  mode: 'sent' | 'manual';
+  data: FormState;
+}
 
 const INITIAL_FORM: FormState = {
   nameAndBrand: '',
   websiteOrSocial: '',
   workEmail: '',
   bottleneck: '',
+  companyFax: '',
 };
+
+function buildMailtoHref(values: FormState): string {
+  const subject = `New Scalehouse Application — ${values.nameAndBrand.trim()}`;
+  const body = [
+    'Hi Scalehouse team,',
+    '',
+    `Name & Brand: ${values.nameAndBrand.trim()}`,
+    `Website / Instagram: ${values.websiteOrSocial.trim()}`,
+    `Work Email: ${values.workEmail.trim()}`,
+    '',
+    'Biggest Growth Bottleneck:',
+    values.bottleneck.trim(),
+  ].join('\n');
+
+  return `mailto:${RECIPIENT_EMAIL}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+}
+
+function buildPlainTextSummary(values: FormState): string {
+  return [
+    `Name & Brand: ${values.nameAndBrand.trim()}`,
+    `Website / Instagram: ${values.websiteOrSocial.trim()}`,
+    `Work Email: ${values.workEmail.trim()}`,
+    '',
+    'Biggest Growth Bottleneck:',
+    values.bottleneck.trim(),
+  ].join('\n');
+}
 
 export const ApplicationSection: React.FC = () => {
   const [form, setForm] = useState<FormState>(INITIAL_FORM);
   const [errors, setErrors] = useState<FormErrors>({});
-  const [submittedData, setSubmittedData] = useState<FormState | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+  const [submission, setSubmission] = useState<SubmissionResult | null>(null);
+  const [copied, setCopied] = useState(false);
 
   const validate = (values: FormState): FormErrors => {
     const nextErrors: FormErrors = {};
@@ -51,6 +97,9 @@ export const ApplicationSection: React.FC = () => {
 
   const handleChange = (field: keyof FormState, value: string) => {
     setForm((prev) => ({ ...prev, [field]: value }));
+    if (submitError) {
+      setSubmitError(null);
+    }
     if (errors[field]) {
       setErrors((prev) => {
         const updated = { ...prev };
@@ -60,7 +109,7 @@ export const ApplicationSection: React.FC = () => {
     }
   };
 
-  const handleSubmit = (e: React.FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const validationErrors = validate(form);
     if (Object.keys(validationErrors).length > 0) {
@@ -68,18 +117,76 @@ export const ApplicationSection: React.FC = () => {
       return;
     }
 
-    setSubmittedData({ ...form });
+    setIsSubmitting(true);
+    setSubmitError(null);
     setErrors({});
+
+    try {
+      const response = await fetch('/api/apply', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          nameAndBrand: form.nameAndBrand,
+          websiteOrSocial: form.websiteOrSocial,
+          workEmail: form.workEmail,
+          bottleneck: form.bottleneck,
+          companyFax: form.companyFax,
+        }),
+      });
+
+      const data = (await response.json().catch(() => null)) as {
+        ok?: boolean;
+        delivered?: boolean;
+        configured?: boolean;
+        error?: string;
+      } | null;
+
+      if (response.ok && data?.ok) {
+        setSubmission({ mode: 'sent', data: { ...form } });
+        return;
+      }
+
+      if (response.status === 503 && data?.configured === false) {
+        setSubmission({ mode: 'manual', data: { ...form } });
+        return;
+      }
+
+      setSubmitError(
+        data?.error ||
+          'Something went wrong sending your application. Please try again or email us directly.'
+      );
+    } catch {
+      setSubmitError(
+        'Network error while sending your application. Please try again or send it via your email app.'
+      );
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleCopyDetails = async () => {
+    if (!submission) return;
+    try {
+      await navigator.clipboard.writeText(buildPlainTextSummary(submission.data));
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      // Clipboard API unavailable in restricted context
+    }
   };
 
   const handleReset = () => {
     setForm(INITIAL_FORM);
     setErrors({});
-    setSubmittedData(null);
+    setSubmitError(null);
+    setSubmission(null);
+    setCopied(false);
   };
 
   const inputBaseClass =
-    'w-full bg-[#F3F7F4] border rounded-xl px-4 py-3 text-[#0F3D19] text-sm md:text-base placeholder:text-[#2A3F2E]/45 transition-colors duration-150 focus:outline-none focus:border-[#16A34A] focus:bg-white';
+    'w-full bg-[#F3F7F4] border rounded-xl px-4 py-3 text-[#0F3D19] text-sm md:text-base placeholder:text-[#2A3F2E]/45 transition-colors duration-150 focus:outline-none focus:border-[#16A34A] focus:bg-white disabled:opacity-60';
 
   return (
     <section
@@ -114,31 +221,85 @@ export const ApplicationSection: React.FC = () => {
         </div>
 
         {/* Minimal Application Form or Confirmation */}
-        {submittedData ? (
+        {submission ? (
           <div
             role="status"
             aria-live="polite"
             className="mt-10 max-w-2xl mx-auto bg-[#F3F7F4] border border-[#16A34A]/30 rounded-2xl p-8 md:p-10 text-center"
           >
             <div className="inline-flex items-center justify-center w-12 h-12 rounded-full bg-[#16A34A]/15 text-[#16A34A] mb-5">
-              <CheckCircle2 className="w-6 h-6" aria-hidden="true" />
+              {submission.mode === 'sent' ? (
+                <CheckCircle2 className="w-6 h-6" aria-hidden="true" />
+              ) : (
+                <Mail className="w-6 h-6" aria-hidden="true" />
+              )}
             </div>
-            <h3 className="text-2xl font-bold tracking-tight text-[#0F3D19]">
-              Application received
-            </h3>
-            <p className="mt-3 text-sm md:text-base text-[#2A3F2E] leading-relaxed">
-              Thanks,{' '}
-              <span className="text-[#0F3D19] font-semibold">
-                {submittedData.nameAndBrand}
-              </span>
-              . Both partners review every submission directly and will reply to{' '}
-              <span className="text-[#0F3D19] font-semibold">
-                {submittedData.workEmail}
-              </span>{' '}
-              within 24 hours.
-            </p>
+
+            {submission.mode === 'sent' ? (
+              <>
+                <h3 className="text-2xl font-bold tracking-tight text-[#0F3D19]">
+                  Application received
+                </h3>
+                <p className="mt-3 text-sm md:text-base text-[#2A3F2E] leading-relaxed">
+                  Thanks,{' '}
+                  <span className="text-[#0F3D19] font-semibold">
+                    {submission.data.nameAndBrand}
+                  </span>
+                  . Your application has been sent to{' '}
+                  <span className="text-[#0F3D19] font-semibold">
+                    {RECIPIENT_EMAIL}
+                  </span>
+                  . Both partners will reply to{' '}
+                  <span className="text-[#0F3D19] font-semibold">
+                    {submission.data.workEmail}
+                  </span>{' '}
+                  within 24 hours.
+                </p>
+              </>
+            ) : (
+              <>
+                <h3 className="text-2xl font-bold tracking-tight text-[#0F3D19]">
+                  One quick step to send
+                </h3>
+                <p className="mt-3 text-sm md:text-base text-[#2A3F2E] leading-relaxed">
+                  Automatic email sending isn&apos;t connected yet. Click below to
+                  send your pre-filled application directly to{' '}
+                  <span className="text-[#0F3D19] font-semibold">
+                    {RECIPIENT_EMAIL}
+                  </span>
+                  .
+                </p>
+                <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+                  <a
+                    href={buildMailtoHref(submission.data)}
+                    className="inline-flex items-center gap-2 bg-[#0F3D19] text-white font-semibold text-sm rounded-full px-6 py-3 hover:bg-[#16A34A] transition-colors duration-200 whitespace-nowrap"
+                  >
+                    <Mail className="w-4 h-4" aria-hidden="true" />
+                    <span>Send via Email App</span>
+                  </a>
+                  <button
+                    type="button"
+                    onClick={handleCopyDetails}
+                    className="inline-flex items-center gap-2 bg-white text-[#0F3D19] border border-[#0F3D19]/20 font-medium text-sm rounded-full px-5 py-3 hover:border-[#16A34A] transition-colors duration-200 cursor-pointer whitespace-nowrap"
+                  >
+                    {copied ? (
+                      <>
+                        <Check className="w-4 h-4 text-[#16A34A]" aria-hidden="true" />
+                        <span>Copied</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-4 h-4" aria-hidden="true" />
+                        <span>Copy Details</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </>
+            )}
+
             <div className="mt-6 pt-6 border-t border-[#0F3D19]/10 flex flex-wrap items-center justify-center gap-x-6 gap-y-2 text-xs font-mono text-[#2A3F2E]">
-              <span>SITE: {submittedData.websiteOrSocial}</span>
+              <span>SITE: {submission.data.websiteOrSocial}</span>
             </div>
             <div className="mt-8">
               <button
@@ -156,6 +317,20 @@ export const ApplicationSection: React.FC = () => {
             noValidate
             className="mt-10 max-w-2xl mx-auto space-y-5"
           >
+            {/* Hidden spam honeypot */}
+            <div className="sr-only" aria-hidden="true">
+              <label htmlFor="companyFax">Leave this field blank</label>
+              <input
+                id="companyFax"
+                name="companyFax"
+                type="text"
+                tabIndex={-1}
+                autoComplete="off"
+                value={form.companyFax}
+                onChange={(e) => handleChange('companyFax', e.target.value)}
+              />
+            </div>
+
             <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
               {/* Your Name & Brand Name */}
               <div>
@@ -169,6 +344,7 @@ export const ApplicationSection: React.FC = () => {
                   id="nameAndBrand"
                   name="nameAndBrand"
                   type="text"
+                  disabled={isSubmitting}
                   value={form.nameAndBrand}
                   onChange={(e) => handleChange('nameAndBrand', e.target.value)}
                   placeholder="Alex Rivera — Northbound Goods"
@@ -197,6 +373,7 @@ export const ApplicationSection: React.FC = () => {
                   id="websiteOrSocial"
                   name="websiteOrSocial"
                   type="text"
+                  disabled={isSubmitting}
                   value={form.websiteOrSocial}
                   onChange={(e) => handleChange('websiteOrSocial', e.target.value)}
                   placeholder="northboundgoods.com or @northbound"
@@ -226,6 +403,7 @@ export const ApplicationSection: React.FC = () => {
                 id="workEmail"
                 name="workEmail"
                 type="email"
+                disabled={isSubmitting}
                 value={form.workEmail}
                 onChange={(e) => handleChange('workEmail', e.target.value)}
                 placeholder="alex@northboundgoods.com"
@@ -254,6 +432,7 @@ export const ApplicationSection: React.FC = () => {
                 id="bottleneck"
                 name="bottleneck"
                 rows={4}
+                disabled={isSubmitting}
                 value={form.bottleneck}
                 onChange={(e) => handleChange('bottleneck', e.target.value)}
                 placeholder="Tell us what is holding back profitable scale right now (creative fatigue, rising CAC, landing page conversion, attribution)..."
@@ -270,18 +449,46 @@ export const ApplicationSection: React.FC = () => {
               )}
             </div>
 
+            {submitError && (
+              <div
+                role="alert"
+                className="bg-[#FEF2F2] border border-[#FECACA] rounded-xl px-4 py-3 text-sm text-[#991B1B] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2"
+              >
+                <span className="flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                  <span>{submitError}</span>
+                </span>
+                <a
+                  href={buildMailtoHref(form)}
+                  className="font-semibold underline underline-offset-4 whitespace-nowrap hover:text-[#7F1D1D]"
+                >
+                  Email directly →
+                </a>
+              </div>
+            )}
+
             <div className="pt-2">
               <button
                 type="submit"
-                className="group w-full bg-[#0F3D19] text-white font-semibold text-base rounded-full py-3.5 px-6 inline-flex items-center justify-center gap-2 hover:bg-[#16A34A] transition-colors duration-200 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#16A34A] focus-visible:ring-offset-2 focus-visible:ring-offset-white"
+                disabled={isSubmitting}
+                className="group w-full bg-[#0F3D19] text-white font-semibold text-base rounded-full py-3.5 px-6 inline-flex items-center justify-center gap-2 hover:bg-[#16A34A] transition-colors duration-200 cursor-pointer disabled:opacity-70 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#16A34A] focus-visible:ring-offset-2 focus-visible:ring-offset-white"
               >
-                <span>Submit Application</span>
-                <span
-                  aria-hidden="true"
-                  className="inline-block transition-transform duration-200 group-hover:translate-x-1"
-                >
-                  →
-                </span>
+                {isSubmitting ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                    <span>Sending Application...</span>
+                  </>
+                ) : (
+                  <>
+                    <span>Submit Application</span>
+                    <span
+                      aria-hidden="true"
+                      className="inline-block transition-transform duration-200 group-hover:translate-x-1"
+                    >
+                      →
+                    </span>
+                  </>
+                )}
               </button>
             </div>
           </form>
